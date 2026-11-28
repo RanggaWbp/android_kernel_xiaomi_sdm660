@@ -921,7 +921,7 @@ static int __tcp_transmit_skb(struct sock *sk, struct sk_buff *skb,
 	unsigned int tcp_options_size, tcp_header_size;
 	struct tcp_md5sig_key *md5;
 	struct tcphdr *th;
-		tcp_rate_skb_sent(sk, skb);
+	struct sk_buff *oskb = skb;
 	int err;
 
 	BUG_ON(!skb || !tcp_skb_pcount(skb));
@@ -1038,8 +1038,15 @@ static int __tcp_transmit_skb(struct sock *sk, struct sk_buff *skb,
 
 	err = icsk->icsk_af_ops->queue_xmit(sk, skb, &inet->cork.fl);
 
-	if (likely(err <= 0))
+	if (likely(err <= 0)) {
+		/* Rate-sample state must be recorded after IP has used skb->cb,
+		 * otherwise the memset above wipes it.  The original 4.4
+		 * backport called this before the memset, so every sample was
+		 * invalid and BBR never learned a bandwidth.
+		 */
+		tcp_rate_skb_sent(sk, oskb);
 		return err;
+	}
 
 	tcp_enter_cwr(sk);
 
