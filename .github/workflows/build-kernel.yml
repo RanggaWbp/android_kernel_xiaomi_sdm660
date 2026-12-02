@@ -688,9 +688,21 @@ jobs:
           ui_print "[x] MGLRU + LMK + NTSYNC + BBRv3 + LZ4";
           ui_print " ";
           ui_print " - Unpacking boot image ...";
-          dump_boot;
+          split_boot;
+          RAMDISK_SZ=\$(grep -m1 '^RAMDISK_SZ' \$SPLITIMG/infotmp | sed -n 's;.*\[\(.*\)\];\1;p');
+          if [ "\$RAMDISK_SZ" != "0" ]; then
+            unpack_ramdisk;
+          else
+            NO_MAGISK_CHECK=1;
+            ui_print " - Boot image tanpa ramdisk, kernel-only mode";
+          fi;
           ui_print " - Flashing kernel ...";
-          write_boot;
+          if [ "\$RAMDISK_SZ" = "0" ]; then
+            flash_boot;
+            flash_generic dtbo;
+          else
+            write_boot;
+          fi;
           ui_print " - Done. Reboot and enjoy!";
           EOF
 
