@@ -141,10 +141,12 @@ int susfs_add_sus_type(const char *secctx, u32 type_value) {
 
 	mutex_lock(&susfs_mutex_lock_sus_type);
 	hash_for_each_possible_safe(SUS_TYPE_HLIST, tmp_entry, tmp_hlist_node, node, type_value) {
-		SUSFS_LOGE("secctx '%s', type_value '%u', was added before already\n",
-			secctx, type_value);
-		err = -EINVAL;
-		goto unlock;
+		if (tmp_entry->type_value == type_value) {
+			SUSFS_LOGE("secctx '%s', type_value '%u', was added before already\n",
+				secctx, type_value);
+			err = -EINVAL;
+			goto unlock;
+		}
 	}
 
 	new_entry = kzalloc(sizeof(struct st_susfs_sus_type_hlist), GFP_KERNEL);
@@ -153,6 +155,7 @@ int susfs_add_sus_type(const char *secctx, u32 type_value) {
 		goto unlock;
 	}
 
+	new_entry->type_value = type_value;
 	hash_add_rcu(SUS_TYPE_HLIST, &new_entry->node, type_value);
 	SUSFS_LOGI_RL("secctx '%s', type '%u', has been added to SUS_TYPE_HLIST\n",
 					secctx, type_value);
@@ -165,7 +168,8 @@ bool susfs_is_sus_type_rcu(u32 type_value) {
 	struct st_susfs_sus_type_hlist *entry = NULL;
 
 	hash_for_each_possible_rcu(SUS_TYPE_HLIST, entry, node, type_value) {
-		return true;
+		if (entry->type_value == type_value)
+			return true;
 	}
 	return false;
 }
@@ -904,7 +908,7 @@ bool susfs_is_uid_allowed_for_sus_path(uid_t uid) {
 	struct susfs_sus_path_uid_filter_bitmap *bitmap;
 
 	if (uid >= 90000)
-		return true;
+		return false;
 
 	if (uid < SUSFS_UID_FILTER_MIN_UID ||
 		uid > SUSFS_UID_FILTER_MAX_UID)
@@ -1770,20 +1774,13 @@ int susfs_open_redirect_spoof_vfs_readlink(struct inode *inode, char __user *buf
 		if (entry->reversed_lookup_only &&
 			entry->target_dev == inode->i_sb->s_dev)
 		{
+			int len;
+
 			SUSFS_LOGI("spoof path '%s' to '%s'\n",
 					entry->info.target_pathname, entry->info.redirected_pathname);
-			if (strlen(entry->info.redirected_pathname) >= buflen) {
-				SUSFS_LOGE("buflen not big enough\n");
-				srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
-				return -ENAMETOOLONG;
-			}
-			if (copy_to_user(buffer, entry->info.redirected_pathname, strlen(entry->info.redirected_pathname))) {
-				SUSFS_LOGE("copy_to_user() failed\n");
-				srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
-				return -EFAULT;
-			}
+			len = readlink_copy(buffer, buflen, entry->info.redirected_pathname);
 			srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
-			return 0;
+			return len;
 		}
 	}
 	srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
@@ -2566,11 +2563,16 @@ static SUSFS_DECL_FSNOTIFY_OPS(susfs_handle_sdcard_inode_event)
 	return 0;
 }
 
+static void __maybe_unused m_free(struct fsnotify_mark *m);
+
 static const struct fsnotify_ops fsnotify_ops = {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
 	.handle_inode_event = susfs_handle_sdcard_inode_event,
 #else
 	.handle_event = susfs_handle_sdcard_inode_event,
+#endif
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 12, 0)
+	.free_mark = m_free,
 #endif
 };
 
