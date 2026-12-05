@@ -880,7 +880,9 @@ jobs:
             | :------ | :------ | :-------------- | :------ | :--- |
             | wayne | `normal` | stock (efuse speed-bin) | stock (300Hz, default tunables) | none |
             | wayne | `cpu-latency-oc` | 2.46 GHz (forced speed-bin 0) | 1000Hz tick + halved sched tunables | HIGH |
-            | whyred / tulip / lavender | `normal` | stock (efuse speed-bin) | stock (300Hz, default tunables) | none |
+            | whyred | `normal` | stock (efuse speed-bin) | stock (300Hz, default tunables) | none |
+            | tulip | `normal` | stock (efuse speed-bin) | stock (300Hz, default tunables) | none |
+            | lavender | `normal` | stock (efuse speed-bin) | stock (300Hz, default tunables) | none |
             | whyred | `cpu-latency-oc` | 2.46 GHz (forced speed-bin 0) | 1000Hz tick + halved sched tunables | HIGH |
             | tulip | `cpu-latency-oc` | 2.46 GHz (forced speed-bin 0) | 1000Hz tick + halved sched tunables | HIGH |
             | lavender | `cpu-latency-oc` | 2.46 GHz (forced speed-bin 0) | 1000Hz tick + halved sched tunables | HIGH |
