@@ -1231,8 +1231,28 @@ void poc_sd_shared_init(struct sched_domain *sd, int sd_id)
 {
 	struct cpumask *sd_span = sched_domain_span(sd);
 	int range = cpumask_weight(sd_span);
-	struct sched_domain_shared *llc = &poc_llcs[poc_llc_nr];
+	struct sched_domain_shared *llc;
 	int cpu_iter;
+	int i;
+
+	/*
+	 * Reuse the slot for this LLC when build_sched_domains() re-runs
+	 * (hotplug / core_ctl / cpuset rebuilds call us again).  Search
+	 * by first-CPU base; allocate a fresh slot only when unseen, and
+	 * never grow past POC_NR_LLC.
+	 */
+	for (i = 0; i < poc_llc_nr; i++)
+		if (poc_llcs[i].poc_cpu_base == sd_id)
+			break;
+	if (i == poc_llc_nr) {
+		if (i >= POC_NR_LLC) {
+			pr_warn("POC: too many LLCs (%d, max %d), skipping\n",
+				i, POC_NR_LLC);
+			return;
+		}
+		poc_llc_nr++;
+	}
+	llc = &poc_llcs[i];
 
 #ifdef CONFIG_X86
 	/*
@@ -1483,10 +1503,9 @@ void poc_sd_shared_init(struct sched_domain *sd, int sd_id)
 
 	for_each_cpu(cpu_iter, sd_span)
 		poc_llc_shared[cpu_iter] = llc;
-	llc->poc_llc_index = poc_llc_nr;
+	llc->poc_llc_index = i;
 	llc->has_idle_cores = 1;
 	llc->nr_idle_scan = 1;
-	poc_llc_nr++;
 }
 
 /**************************************************************
