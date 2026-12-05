@@ -1646,7 +1646,7 @@ static struct dentry *lookup_dcache(struct qstr *name, struct dentry *dir,
 		if (d_in_lookup(dentry))
 			d_lookup_done(dentry);
 		dput(dentry);
-		return NULL;
+		return ERR_PTR(-ENOENT);
 	}
 #endif
 	return dentry;
