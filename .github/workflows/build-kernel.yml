@@ -853,7 +853,7 @@ jobs:
             | **DroidSpaces** | LXC/Docker container support (namespaces, cgroups, IPv4/IPv6 NAT) |
             | **BORE** | Burst-Oriented Response Enhancer scheduler |
             | **CAMBYSES** | CFS load-balancer tweak (O(1) block rotate + concede-cheapest idle picker) |
-            | **POC-Selector** | O(1) idle CPU picker (`kernel.sched_poc_*` static keys, all on) |
+            | **POC-Selector** | O(1) idle CPU picker; active by default (`kernel.sched_poc_selector=1`), with `smt_fallback`/`target_sticky`/`count` off; SMT-layout keys auto-tuned at boot |
             | **REFLEX** | schedutil-derived cpufreq governor (selectable, schedutil boot default) |
             | **ADIOS** | Adaptive Deadline I/O scheduler -- boot default (`adios`) |
             | **LZ4KDR** | LZ4KD-derived zram codec, selectable via comp_algorithm (lz4 stays default) |
