@@ -1384,17 +1384,6 @@ void set_task_cpu(struct task_struct *p, unsigned int new_cpu)
 	}
 
 	__set_task_cpu(p, new_cpu);
-
-#ifdef CONFIG_SCHED_POC_SELECTOR
-	/*
-	 * Piece-Of-Cake: a task just landed on new_cpu, so that CPU is
-	 * no longer idle.  Keeps the per-LLC idle bitmap honest between
-	 * the moment the waker picks a CPU and the moment the idle loop
-	 * on it actually exits.  This only ever clears a bit, so it can
-	 * never create a false idle CPU.
-	 */
-	sched_poc_set_idle(new_cpu, false);
-#endif
 }
 
 static void __migrate_swap_task(struct task_struct *p, int cpu)
@@ -2388,6 +2377,10 @@ static void __sched_fork(unsigned long clone_flags, struct task_struct *p)
 #endif
 
 	INIT_LIST_HEAD(&p->se.group_node);
+#ifdef CONFIG_SCHED_POC_SELECTOR
+	/* no history yet: treat the new task's sync wakes as lies until proven */
+	p->poc_sync = POC_SYNC_INIT;
+#endif
 
 #ifdef CONFIG_FAIR_GROUP_SCHED
 	p->se.cfs_rq			= NULL;
@@ -3617,6 +3610,9 @@ static void __sched notrace __schedule(bool preempt)
 #endif
 		rq->nr_switches++;
 		rq->curr = next;
+#ifdef CONFIG_SCHED_POC_SELECTOR
+		poc_sync_note_switch(prev, next);
+#endif
 		++*switch_count;
 
 		set_task_last_switch_out(prev, wallclock);
@@ -6904,6 +6900,16 @@ static void update_top_cache_domain(int cpu)
 	rcu_assign_pointer(per_cpu(sd_llc, cpu), sd);
 	per_cpu(sd_llc_size, cpu) = size;
 	per_cpu(sd_llc_id, cpu) = id;
+
+#ifdef CONFIG_SCHED_POC_SELECTOR
+	/*
+	 * Piece-Of-Cake: publish once per LLC.  id is the first CPU
+	 * of this LLC's span, so cpu == id happens exactly once per
+	 * LLC (the CPU at the head of the mask).
+	 */
+	if (cpu == id && sd)
+		poc_sd_shared_init(sd, id);
+#endif
 
 	sd = lowest_flag_domain(cpu, SD_NUMA);
 	rcu_assign_pointer(per_cpu(sd_numa, cpu), sd);

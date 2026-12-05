@@ -210,11 +210,13 @@ DEFINE_PER_CPU(bool, cpu_dead_idle);
 static void cpu_idle_loop(void)
 {
 	while (1) {
+#ifdef CONFIG_SCHED_POC_SELECTOR
 		/*
 		 * Piece-Of-Cake: this CPU is now idle - publish it in the
 		 * per-LLC idle bitmap so wakers can find it in O(1).
 		 */
-		sched_poc_set_idle(smp_processor_id(), true);
+		set_cpu_idle_state_poc(smp_processor_id(), 1);
+#endif
 
 		/*
 		 * If the arch has a polling bit, we maintain an invariant:
@@ -282,8 +284,10 @@ static void cpu_idle_loop(void)
 		smp_mb__after_atomic();
 
 		sched_ttwu_pending();
+#ifdef CONFIG_SCHED_POC_SELECTOR
 		/* Piece-Of-Cake: leaving idle, drop this CPU's idle bit. */
-		sched_poc_set_idle(smp_processor_id(), false);
+		set_cpu_idle_state_poc(smp_processor_id(), 0);
+#endif
 		schedule_preempt_disabled();
 	}
 }

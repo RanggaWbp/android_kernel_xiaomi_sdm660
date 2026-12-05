@@ -6044,6 +6044,10 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 
 static void set_next_buddy(struct sched_entity *se);
 
+#ifdef CONFIG_SCHED_POC_SELECTOR
+#include "poc_sync.h"
+#endif
+
 /*
  * The dequeue_task method is called before nr_running is
  * decreased. We remove the task from the rbtree and
@@ -6054,6 +6058,11 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 	struct cfs_rq *cfs_rq;
 	struct sched_entity *se = &p->se;
 	int task_sleep = flags & DEQUEUE_SLEEP;
+
+#ifdef CONFIG_SCHED_POC_SELECTOR
+	if (flags & DEQUEUE_SLEEP)
+		poc_sync_note_sleep(p);
+#endif
 
 #ifdef CONFIG_SCHED_BORE
 	/*
@@ -7495,6 +7504,10 @@ static inline int find_idlest_cpu(struct sched_domain *sd, struct task_struct *p
 /*
  * Try and locate an idle CPU in the sched_domain.
  */
+#ifdef CONFIG_SCHED_POC_SELECTOR
+static int select_idle_sibling(struct task_struct *p, int prev, int target);
+#include "poc_selector.c"
+#endif
 static int select_idle_sibling(struct task_struct *p, int prev, int target)
 {
 	struct sched_domain *sd;
@@ -7533,7 +7546,7 @@ static int select_idle_sibling(struct task_struct *p, int prev, int target)
 	 * in which case the original scan below runs unchanged.
 	 */
 	{
-		int poc_cpu = sched_poc_select_cpu(p, prev, target);
+		int poc_cpu = poc_select_idle_sibling(p, prev, target, -1);
 
 		if (poc_cpu >= 0) {
 			schedstat_inc(p, se.statistics.nr_wakeups_sis_idle);
@@ -8122,9 +8135,15 @@ select_task_rq_fair(struct task_struct *p, int prev_cpu, int sd_flag, int wake_f
 		sync_entity_load_avg(&p->se);
 	}
 
-	if (!sd) {
-		if (sd_flag & SD_BALANCE_WAKE) /* XXX always ? */
-			new_cpu = select_idle_sibling(p, prev_cpu, new_cpu);
+		if (!sd) {
+			if (sd_flag & SD_BALANCE_WAKE) { /* XXX always ? */
+	#ifdef CONFIG_SCHED_POC_SELECTOR
+				if (static_branch_likely(&poc_selector_active))
+					new_cpu = poc_select_wake_cpu(p, prev_cpu, new_cpu, sync);
+				else
+	#endif
+					new_cpu = select_idle_sibling(p, prev_cpu, new_cpu);
+			}
 
 	} else {
 		new_cpu = find_idlest_cpu(sd, p, cpu, prev_cpu, sd_flag);
@@ -8251,8 +8270,13 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
 	int scale = cfs_rq->nr_running >= sched_nr_latency;
 	int next_buddy_marked = 0;
 
-	if (unlikely(se == pse))
-		return;
+		if (unlikely(se == pse))
+			return;
+
+	#ifdef CONFIG_SCHED_POC_SELECTOR
+		if (poc_sync_wakee_waits(rq, curr, p, wake_flags))
+			return;
+	#endif
 
 	/*
 	 * This is possible from callers such as attach_tasks(), in which we

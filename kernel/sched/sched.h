@@ -37,20 +37,7 @@ extern long calc_load_fold_active(struct rq *this_rq);
  * The idle bitmap is maintained by the idle loop and by set_task_cpu();
  * select_idle_sibling() consults it before running its own scan.
  */
-#ifdef CONFIG_SCHED_POC_SELECTOR
-extern int sched_poc_select_cpu(struct task_struct *p, int prev_cpu,
-				int target);
-extern void sched_poc_set_idle(int cpu, bool idle);
-extern void sched_poc_resync(void);
-#else
-static inline int sched_poc_select_cpu(struct task_struct *p, int prev_cpu,
-				       int target)
-{
-	return -1;
-}
-static inline void sched_poc_set_idle(int cpu, bool idle) { }
-static inline void sched_poc_resync(void) { }
-#endif
+#include "poc_selector.h"
 
 #ifdef CONFIG_SMP
 extern void update_cpu_load_active(struct rq *this_rq);
@@ -748,6 +735,11 @@ struct rq {
 	struct load_weight load;
 	unsigned long nr_load_updates;
 	u64 nr_switches;
+
+#ifdef CONFIG_SCHED_POC_SELECTOR
+	unsigned int		poc_idle_committed;
+	u64			poc_busy_bit;	/* lazy commit: pre-shifted busy bit (0 = idle) */
+#endif
 
 	struct cfs_rq cfs;
 	struct rt_rq rt;
