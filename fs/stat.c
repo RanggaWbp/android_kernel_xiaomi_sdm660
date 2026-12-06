@@ -71,8 +71,9 @@ int vfs_getattr_nosec(struct path *path, struct kstat *stat)
 		if (susfs_is_inode_sus_kstat(d_backing_inode(path->dentry), &is_fuse)) {
 			if (!is_fuse) {
 				stat->result_mask |= STATX_SUS_KSTAT;
+			} else {
+				stat->result_mask |= STATX_SUS_KSTAT_FUSE;
 			}
-			stat->result_mask |= STATX_SUS_KSTAT_FUSE;
 		}
 	}
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT

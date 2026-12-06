@@ -156,28 +156,22 @@ static int mnt_alloc_group_id(struct mount *mnt)
 
 #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
 	if (susfs_is_current_ksu_domain()) {
-		if (!ida_pre_get(&mnt_group_ida, GFP_KERNEL))
-			return -ENOMEM;
-		res = ida_get_new_above(&mnt_group_ida,
-					DEFAULT_KSU_MNT_GROUP_ID,
-					&mnt->mnt_group_id);
-		goto bypass_orig_flow;
+		do {
+			if (!ida_pre_get(&mnt_group_ida, GFP_KERNEL))
+				return -ENOMEM;
+			res = ida_get_new_above(&mnt_group_ida,
+						DEFAULT_KSU_MNT_GROUP_ID,
+						&mnt->mnt_group_id);
+		} while (res == -EAGAIN);
+		return res;
 	}
-
-	if (!ida_pre_get(&mnt_group_ida, GFP_KERNEL))
-		return -ENOMEM;
-	res = ida_get_new_above(&mnt_group_ida,
-				mnt_group_start,
-				&mnt->mnt_group_id);
-bypass_orig_flow:
-#else
+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
 	if (!ida_pre_get(&mnt_group_ida, GFP_KERNEL))
 		return -ENOMEM;
 
 	res = ida_get_new_above(&mnt_group_ida,
 				mnt_group_start,
 				&mnt->mnt_group_id);
-#endif
 	if (!res)
 		mnt_group_start = mnt->mnt_group_id + 1;
 

@@ -27,7 +27,11 @@
 #include <linux/bitmap.h>
 #include <linux/string.h>
 #include <linux/rcupdate.h>
-#include <linux/vmalloc.h>
+#include <linux/limits.h>
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0)
+#include <linux/vmalloc.h> // For compatibility with older kernels
+#endif
+#include <linux/hash.h>
 #include "fuse/fuse_i.h"
 #include "mount.h"
 #if IS_ENABLED(CONFIG_SDCARD_FS)
@@ -65,16 +69,21 @@ DEFINE_STATIC_KEY_TRUE(susfs_is_log_enabled);
 #define SUSFS_LOGE_RL(fmt, ...) 
 #endif
 
+/*
+ * kvmalloc() was introduced in v4.12. 4.4 / 4.9 do not have it, but they do
+ * have kvfree(), so only kvmalloc() needs a fallback here.
+ */
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0)
 static inline void *susfs_kvmalloc(size_t size, gfp_t flags)
 {
+	gfp_t kmalloc_flags = flags;
 	void *p;
 
-	p = kmalloc(size, flags);
+	if (size > PAGE_SIZE)
+		kmalloc_flags |= __GFP_NOWARN | __GFP_NORETRY;
+	p = kmalloc(size, kmalloc_flags);
 	if (!p)
-		p = vmalloc(size);
-	if (p && (flags & __GFP_ZERO))
-		memset(p, 0, size);
+		p = (flags & __GFP_ZERO) ? vzalloc(size) : vmalloc(size);
 	return p;
 }
 #endif
@@ -176,7 +185,7 @@ bool susfs_is_sus_type_rcu(u32 type_value) {
 }
 
 static DEFINE_MUTEX(susfs_mutex_lock_sus_avd_allowed_hlist);
-static DEFINE_HASHTABLE(SUS_AVD_ALLOWED_HLIST, 18);
+static DEFINE_HASHTABLE(SUS_AVD_ALLOWED_HLIST, 16);
 
 struct susfs_sus_av_rule {
 	struct hlist_node node;
@@ -186,18 +195,13 @@ struct susfs_sus_av_rule {
 	u32 orig_avd_allowed;
 };
 
-static inline u32 susfs_av_rule_hash(u32 ssid, u32 tsid, u16 tclass)
+static inline u32 susfs_av_rule_hash(u32 ssid, u32 tsid, u32 tclass)
 {
-	u32 h;
+	u32 h = ssid ^ rol32(tsid, 13) ^ rol32((u32)tclass, 23);
 
-	h = hash_32(ssid, 32);
-	h ^= rol32(hash_32(tsid, 32), 13);
-	h ^= rol32(hash_32((u32)tclass, 32), 19);
-
-	h += h << 13;
-	h ^= h >> 7;
-	h += h << 17;
-	h ^= h >> 5;
+	h ^= h >> 16;
+	h *= 0x85ebca6b;
+	h ^= h >> 13;
 
 	return h;
 }
@@ -211,12 +215,6 @@ int susfs_add_sus_avd_allowed_by_type(u32 s_type, u32 t_type, u32 c_type, u32 or
 
 	mutex_lock(&susfs_mutex_lock_sus_avd_allowed_hlist);
 
-	entry = kzalloc(sizeof(*entry), GFP_ATOMIC);
-	if (!entry) {
-		err = -ENOMEM;
-		goto unlock;
-	}
-
 	key = susfs_av_rule_hash(s_type, t_type, c_type);
 	hash_for_each_possible_safe(SUS_AVD_ALLOWED_HLIST, tmp_entry, tmp_hlist_node, node, key) {
 		if (tmp_entry->s_type == s_type &&
@@ -224,9 +222,14 @@ int susfs_add_sus_avd_allowed_by_type(u32 s_type, u32 t_type, u32 c_type, u32 or
 		    tmp_entry->c_type == c_type)
 		{
 			// Do not apply any new orig_avd_allowed for matched entry.
-			kfree(entry);
 			goto unlock;
 		}
+	}
+
+	entry = kzalloc(sizeof(*entry), GFP_ATOMIC);
+	if (!entry) {
+		err = -ENOMEM;
+		goto unlock;
 	}
 
 	entry->s_type = s_type;
@@ -243,6 +246,7 @@ unlock:
 	return err;
 }
 
+/* callers must be within RCU read-side critical section. */
 void susfs_spoof_avd_allowed_rcu(u32 s_type, u32 t_type, u32 c_type, u32 *avd_allowed)
 {
 	struct susfs_sus_av_rule *entry;
@@ -283,7 +287,7 @@ static void susfs_flag_sdcardfs_lower_inode(struct inode *inode, const char *pat
 	if (inode->i_sb->s_magic != SDCARDFS_SUPER_MAGIC)
 		return;
 	lower = sdcardfs_lower_inode(inode);
-	if (!lower)
+	if (!lower || !lower->i_mapping)
 		return;
 	set_bit(AS_FLAGS_SUS_PATH_SDCARDFS, &lower->i_state);
 	SUSFS_LOGI("flagged AS_FLAGS_SUS_PATH_SDCARDFS on the lower inode of '%s', lower ino: '%lu'\n",
@@ -299,7 +303,7 @@ static bool susfs_is_sdcardfs_inode_sus_path(struct inode *inode, uid_t uid, boo
 	*hide = false;
 	lower = READ_ONCE(SDCARDFS_I(inode)->lower_inode);
 	if (!test_bit(AS_FLAGS_SUS_PATH, &inode->i_state) &&
-		(!lower || !test_bit(AS_FLAGS_SUS_PATH_SDCARDFS, &lower->i_state)))
+		(!lower || !lower->i_mapping || !test_bit(AS_FLAGS_SUS_PATH_SDCARDFS, &lower->i_state)))
 		return true;
 	/* sdcardfs gives Android/data/<pkg> the uid of its app: never hide it from the owner */
 	if (uid_eq(inode->i_uid, current_uid()))
@@ -1875,10 +1879,10 @@ out_copy_to_user:
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
 
 /* priority uid filter */
-#ifdef CONFIG_KSU_SUSFS
+#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
 struct susfs_priority_uid_filter_bitmap {
 	struct rcu_head			rcu;
-	unsigned long			bits[SUSFS_PRIORITY_UID_FILTER_BITMAP_LEN];
+	unsigned long			bits[SUSFS_UID_FILTER_BITMAP_LEN];
 };
 
 static struct susfs_priority_uid_filter_bitmap __rcu *priority_uid_filter_bitmap;
@@ -1959,8 +1963,11 @@ static int susfs_resolve_priority_app_uid(const char *app_name, uid_t *uid) {
 	}
 	buf[size] = '\0';
 
-	/* 4.4 kernel_read(): kernel_read(file, offset, buf, count) */
-	ret = kernel_read(fp, 0, buf, size);
+	{
+		loff_t pos = 0;
+
+		ret = susfs_kernel_read(fp, buf, size, &pos);
+	}
 	filp_close(fp, NULL);
 	if (ret != (int)size) {
 		vfree(buf);
@@ -2006,8 +2013,8 @@ static int susfs_resolve_priority_app_uid(const char *app_name, uid_t *uid) {
 
 			vfree(buf);
 
-			if (*uid < SUSFS_PRIORITY_UID_FILTER_MIN_UID ||
-			    *uid > SUSFS_PRIORITY_UID_FILTER_MAX_UID)
+			if (*uid < SUSFS_UID_FILTER_MIN_UID ||
+			    *uid > SUSFS_UID_FILTER_MAX_UID)
 				return -EINVAL;
 
 			return 0;
@@ -2055,16 +2062,16 @@ static int susfs_parse_priority_app_names(char *app_str, unsigned long *bits, bo
 			return ret;
 		}
 
-		if (uid < SUSFS_PRIORITY_UID_FILTER_MIN_UID || uid > SUSFS_PRIORITY_UID_FILTER_MAX_UID) {
+		if (uid < SUSFS_UID_FILTER_MIN_UID || uid > SUSFS_UID_FILTER_MAX_UID) {
 			SUSFS_LOGE("the uid %u of the app '%s' is out of the allowed range [%d, %d]\n",
-					uid, token, SUSFS_PRIORITY_UID_FILTER_MIN_UID,
-					SUSFS_PRIORITY_UID_FILTER_MAX_UID);
+					uid, token, SUSFS_UID_FILTER_MIN_UID,
+					SUSFS_UID_FILTER_MAX_UID);
 			if (!skip_failed)
 				return -EINVAL;
 			continue;
 		}
 
-		set_bit(uid - SUSFS_PRIORITY_UID_FILTER_MIN_UID, bits);
+		set_bit(uid - SUSFS_UID_FILTER_MIN_UID, bits);
 		SUSFS_LOGI("app_name '%s', uid '%u' is now added to priority_uid_filter_bitmap\n", token, uid);
 	}
 
@@ -2292,14 +2299,14 @@ bool susfs_is_priority_uid_filtered(uid_t uid) {
 
 	uid_t app_id = uid % 100000;
 
-	if (app_id < SUSFS_PRIORITY_UID_FILTER_MIN_UID ||
-		app_id > SUSFS_PRIORITY_UID_FILTER_MAX_UID)
+	if (app_id < SUSFS_UID_FILTER_MIN_UID ||
+		app_id > SUSFS_UID_FILTER_MAX_UID)
 		return false;
 
 	/* no need rcu_read_lock() and rcu_read_unlock() here as caller already holds it */
 	bitmap = rcu_dereference(priority_uid_filter_bitmap);
 	if (likely(bitmap)) {
-		if (test_bit(app_id - SUSFS_PRIORITY_UID_FILTER_MIN_UID, bitmap->bits)) {
+		if (test_bit(app_id - SUSFS_UID_FILTER_MIN_UID, bitmap->bits)) {
 			//SUSFS_LOGI("uid '%u' is filtered\n", uid);
 			return true;
 		}
@@ -2307,7 +2314,7 @@ bool susfs_is_priority_uid_filtered(uid_t uid) {
 
 	return false;
 }
-#endif // #ifdef CONFIG_KSU_SUSFS
+#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
 
 /* susfs avc log spoofing */
 DEFINE_STATIC_KEY_FALSE(susfs_is_avc_log_spoofing_enabled);
@@ -2415,11 +2422,11 @@ void susfs_get_enabled_features(void __user **user_info) {
 	if (info->err) goto out_copy_to_user;
 	buf_ptr = info->enabled_features + copied_size;
 #endif
-#ifdef CONFIG_KSU_SUSFS
-	info->err = copy_config_to_buf("CONFIG_KSU_SUSFS\n", buf_ptr, &copied_size, SUSFS_ENABLED_FEATURES_SIZE);
+#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+	info->err = copy_config_to_buf("CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER\n", buf_ptr, &copied_size, SUSFS_ENABLED_FEATURES_SIZE);
 	if (info->err) goto out_copy_to_user;
 	buf_ptr = info->enabled_features + copied_size;
-#endif // #ifdef CONFIG_KSU_SUSFS
+#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
 
 	info->err = 0;
 out_copy_to_user:
@@ -2551,8 +2558,9 @@ static int watch_one_dir(struct watch_dir *wd)
  */
 static SUSFS_DECL_FSNOTIFY_OPS(susfs_handle_sdcard_inode_event)
 {
-	if (!file_name || strlen((const char *)file_name) != 7 ||
-	    memcmp(file_name, "Android", 7))
+	if (!file_name || !susfs_fname_arg(file_name) ||
+	    susfs_fname_len(file_name) != 7 ||
+	    memcmp(susfs_fname_arg(file_name), "Android", 7))
 		return 0;
 
 	if (test_and_set_bit(0, &sdcard_cleanup_scheduled))
@@ -2564,7 +2572,12 @@ static SUSFS_DECL_FSNOTIFY_OPS(susfs_handle_sdcard_inode_event)
 	return 0;
 }
 
-static void __maybe_unused m_free(struct fsnotify_mark *m);
+static void __maybe_unused m_free(struct fsnotify_mark *m)
+{
+	if (m) {
+		kfree(m);
+	}
+}
 
 static const struct fsnotify_ops fsnotify_ops = {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
@@ -2576,13 +2589,6 @@ static const struct fsnotify_ops fsnotify_ops = {
 	.free_mark = m_free,
 #endif
 };
-
-static void __maybe_unused m_free(struct fsnotify_mark *m)
-{
-	if (m) {
-		kfree(m);
-	}
-}
 
 static int add_mark_on_inode(struct inode *inode, u32 mask,
 								struct fsnotify_mark **out)

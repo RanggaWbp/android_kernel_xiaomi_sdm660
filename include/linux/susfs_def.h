@@ -2,12 +2,11 @@
 #define KSU_SUSFS_DEF_H
 
 #include <linux/bits.h>
+#include <linux/bitops.h>
 #include <linux/bitmap.h>
 #include <linux/string.h>
 #include <linux/version.h> // We need check kernel version.
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 12, 0)
 #include <linux/cred.h>
-#endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 7, 0)
 #define d_in_lookup(dentry) (0)
@@ -69,7 +68,7 @@
 /*
  * mnt->mnt.mnt_flags => An 'int' primitive storing flag 'VFSMOUNT_MNT_FLAGS_'
  * task_struct->thread_info.flags => storing flag 'TIF_' which is an unsigned long primitive :D
- * inode->i_state => A 'unsigned long' type storing flag 'AS_FLAGS_', bit 1 to 31 is not usable since 6.12
+ * inode->i_state => A 'unsigned long' type storing flag 'AS_FLAGS_' (4.4/4.9: bits 33-41 free, I_* use 0-17; do not migrate to i_mapping->flags)
  * nd->state => storing flag 'ND_STATE_'
  * nd->flags => storing flag 'ND_FLAGS_'
  * statx request_mark => storing flag 'STATX_'
@@ -86,6 +85,7 @@
 #define AS_FLAGS_SUS_KSTAT 35
 #define AS_FLAGS_OPEN_REDIRECT 36
 #define AS_FLAGS_SUS_MAP 39
+/* sdcardfs: set on the lower inode of a sus path that was added through sdcardfs */
 #define AS_FLAGS_SUS_PATH_SDCARDFS 41
 
 #define ND_STATE_LOOKUP_LAST 32
@@ -95,18 +95,10 @@
 #define STATX_SUS_KSTAT 0x10000000U
 #define STATX_SUS_KSTAT_FUSE 0x20000000U
 
-/*
- * Priority UID filter
- * (10000 - 19999) are supported.
- */
-#define SUSFS_PRIORITY_UID_FILTER_MIN_UID 10000
-#define SUSFS_PRIORITY_UID_FILTER_MAX_UID 19999
-#define SUSFS_PRIORITY_UID_FILTER_UID_NUM (SUSFS_PRIORITY_UID_FILTER_MAX_UID - SUSFS_PRIORITY_UID_FILTER_MIN_UID + 1)
-#define SUSFS_PRIORITY_UID_FILTER_BITMAP_LEN BITS_TO_LONGS(SUSFS_PRIORITY_UID_FILTER_UID_NUM)
 #define SUSFS_APP_STR_BUF_SIZE 65535
 
 /*
- * sus path uid filter
+ * sus path / priority uid filter (shared)
  * (10000 - 19999) are supported.
  */
 #define SUSFS_UID_FILTER_MIN_UID 10000
@@ -144,7 +136,7 @@ typedef const struct qstr *susfs_fname_t;
 #define susfs_fname_arg(f) ((f)->name)
 #else
 typedef const unsigned char *susfs_fname_t;
-#define susfs_fname_len(f) (strlen(f))
+#define susfs_fname_len(f) (strlen((const char *)(f)))
 #define susfs_fname_arg(f) (f)
 #endif
 
