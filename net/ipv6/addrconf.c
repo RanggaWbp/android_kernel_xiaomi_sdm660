@@ -40,6 +40,7 @@
 
 #define pr_fmt(fmt) "IPv6: " fmt
 
+#include <linux/vpnhide.h>
 #include <linux/errno.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
@@ -525,6 +526,10 @@ static int inet6_netconf_fill_devconf(struct sk_buff *skb, int ifindex,
 	struct nlmsghdr  *nlh;
 	struct netconfmsg *ncm;
 
+#ifdef CONFIG_VPNHIDE
+	if (ifindex > 0 && vpnhide_should_hide_ifindex(ifindex))
+		return (flags & NLM_F_MULTI) ? 0 : vpnhide_netconf_missing_error(true);
+#endif
 	nlh = nlmsg_put(skb, portid, seq, event, sizeof(struct netconfmsg),
 			flags);
 	if (!nlh)
@@ -1611,6 +1616,10 @@ int ipv6_dev_get_saddr(struct net *net, const struct net_device *dst_dev,
 			hiscore_idx = __ipv6_dev_get_saddr(net, &dst, idev, scores, hiscore_idx);
 	} else {
 		for_each_netdev_rcu(net, dev) {
+#ifdef CONFIG_VPNHIDE
+			if (vpnhide_should_hide_dev(dev))
+				continue;
+#endif
 			idev = __in6_dev_get(dev);
 			if (!idev)
 				continue;
@@ -3937,6 +3946,11 @@ static void if6_seq_stop(struct seq_file *seq, void *v)
 static int if6_seq_show(struct seq_file *seq, void *v)
 {
 	struct inet6_ifaddr *ifp = (struct inet6_ifaddr *)v;
+#ifdef CONFIG_VPNHIDE
+	if (ifp->idev && ifp->idev->dev &&
+	    vpnhide_should_hide_dev_hook(ifp->idev->dev, VPNHIDE_HOOK_IF6_SEQ))
+		return 0;
+#endif
 	seq_printf(seq, "%pi6 %02x %02x %02x %02x %8s\n",
 		   &ifp->addr,
 		   ifp->idev->dev->ifindex,
@@ -4403,6 +4417,11 @@ static int inet6_fill_ifaddr(struct sk_buff *skb, struct inet6_ifaddr *ifa,
 	struct nlmsghdr  *nlh;
 	u32 preferred, valid;
 
+#ifdef CONFIG_VPNHIDE
+	if (ifa->idev && ifa->idev->dev &&
+	    unlikely(vpnhide_should_hide_dev_hook(ifa->idev->dev, VPNHIDE_HOOK_INET6_FILL)))
+		return 0;
+#endif
 	nlh = nlmsg_put(skb, portid, seq, event, sizeof(struct ifaddrmsg), flags);
 	if (!nlh)
 		return -EMSGSIZE;
@@ -4521,6 +4540,10 @@ static int in6_dump_addrs(struct inet6_dev *idev, struct sk_buff *skb,
 	struct ifacaddr6 *ifaca;
 	int err = 1;
 	int ip_idx = *p_ip_idx;
+#ifdef CONFIG_VPNHIDE
+	if (idev && idev->dev && vpnhide_should_hide_dev_hook(idev->dev, VPNHIDE_HOOK_INET6_FILL))
+		return 0;
+#endif
 
 	read_lock_bh(&idev->lock);
 	switch (type) {
@@ -4672,7 +4695,11 @@ static int inet6_rtm_getaddr(struct sk_buff *in_skb, struct nlmsghdr *nlh)
 	}
 
 	ifm = nlmsg_data(nlh);
+#ifdef CONFIG_VPNHIDE
+	if (ifm->ifa_index && !vpnhide_should_hide_ifindex(ifm->ifa_index))
+#else
 	if (ifm->ifa_index)
+#endif
 		dev = __dev_get_by_index(net, ifm->ifa_index);
 
 	ifa = ipv6_get_ifaddr(net, addr, dev, 1);

@@ -1,3 +1,4 @@
+#include <linux/vpnhide.h>
 #include <linux/kmod.h>
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
@@ -31,6 +32,10 @@ static int dev_ifname(struct net *net, struct ifreq __user *arg)
 	ifr.ifr_name[IFNAMSIZ-1] = 0;
 
 	error = netdev_get_name(net, ifr.ifr_name, ifr.ifr_ifindex);
+#ifdef CONFIG_VPNHIDE
+	if (!error && vpnhide_should_hide_ioctl_name(ifr.ifr_name))
+		return -ENODEV;
+#endif
 	if (error)
 		return error;
 
@@ -90,6 +95,11 @@ static int dev_ifconf(struct net *net, char __user *arg)
 
 	total = 0;
 	for_each_netdev(net, dev) {
+#ifdef CONFIG_VPNHIDE
+		if (vpnhide_should_hide_ifconf(dev))
+			continue;
+#endif
+
 		for (i = 0; i < NPROTO; i++) {
 			if (gifconf_list[i]) {
 				int done;
@@ -126,6 +136,11 @@ static int dev_ifsioc_locked(struct net *net, struct ifreq *ifr, unsigned int cm
 
 	if (!dev)
 		return -ENODEV;
+
+#ifdef CONFIG_VPNHIDE
+	if (vpnhide_should_hide_ioctl(dev))
+		return -ENODEV;
+#endif
 
 	switch (cmd) {
 	case SIOCGIFFLAGS:	/* Get interface flags */

@@ -228,5 +228,6 @@ config DEFAULT_SECURITY
 	default "" if DEFAULT_SECURITY_DAC
 
 source "security/baseband-guard/Kconfig"
+source "security/vpnhide/Kconfig"
 endmenu
 

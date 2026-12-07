@@ -64,6 +64,7 @@
 
 #define pr_fmt(fmt) "IPv4: " fmt
 
+#include <linux/vpnhide.h>
 #include <linux/module.h>
 #include <asm/uaccess.h>
 #include <linux/bitops.h>
@@ -2644,6 +2645,19 @@ static int inet_rtm_getroute(struct sk_buff *in_skb, struct nlmsghdr *nlh)
 	u32 table_id = RT_TABLE_MAIN;
 	kuid_t uid;
 
+#ifdef CONFIG_VPNHIDE
+	if (vpnhide_point_route_hidden(nlh, false))
+		return -ENODEV;
+	{
+		struct sk_buff *_vh_copy = vpnhide_rewrite_getroute(in_skb, nlh);
+		if (_vh_copy) {
+			int _vh_ret = inet_rtm_getroute(_vh_copy, (struct nlmsghdr *)_vh_copy->data);
+			_vh_copy->sk = NULL;
+			kfree_skb(_vh_copy);
+			return _vh_ret;
+		}
+	}
+#endif
 	err = nlmsg_parse(nlh, sizeof(*rtm), tb, RTA_MAX, rtm_ipv4_policy);
 	if (err < 0)
 		goto errout;
@@ -2729,6 +2743,12 @@ static int inet_rtm_getroute(struct sk_buff *in_skb, struct nlmsghdr *nlh)
 	if (err < 0)
 		goto errout_free;
 
+#ifdef CONFIG_VPNHIDE
+	if (vpnhide_hidden_route_reply(skb)) {
+		kfree_skb(skb);
+		return -ENETUNREACH;
+	}
+#endif
 	err = rtnl_unicast(skb, net, NETLINK_CB(in_skb).portid);
 errout:
 	return err;

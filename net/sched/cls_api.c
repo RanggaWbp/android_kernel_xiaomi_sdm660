@@ -14,6 +14,7 @@
  *
  */
 
+#include <linux/vpnhide.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
@@ -151,6 +152,11 @@ replay:
 		return err;
 
 	t = nlmsg_data(n);
+#ifdef CONFIG_VPNHIDE
+	if (n->nlmsg_type == RTM_GETTFILTER && vpnhide_should_hide_ifindex(t->tcm_ifindex))
+		return -ENODEV;
+#endif
+
 	protocol = TC_H_MIN(t->tcm_info);
 	prio = TC_H_MAJ(t->tcm_info);
 	nprio = prio;

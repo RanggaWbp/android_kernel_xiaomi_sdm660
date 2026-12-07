@@ -9,6 +9,7 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
  * General Public License for more details.
  */
+#include <linux/vpnhide.h>
 #include <linux/bpf.h>
 #include <linux/syscalls.h>
 #include <linux/slab.h>
@@ -264,6 +265,10 @@ static int map_lookup_elem(union bpf_attr *attr)
 		goto free_value;
 
 	err = -EFAULT;
+#ifdef CONFIG_VPNHIDE
+	vpnhide_bpf_lookup_elem(map, key, value);
+#endif
+
 	if (copy_to_user(uvalue, value, map->value_size) != 0)
 		goto free_value;
 
