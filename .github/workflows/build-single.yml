@@ -302,8 +302,8 @@ jobs:
               CONFIG_IOSCHED_ADIOS=y \
               CONFIG_LRU_GEN=y \
               CONFIG_LRU_GEN_ENABLED=y \
-              CONFIG_TCP_CONG_BBR3=y \
-              CONFIG_DEFAULT_BBR3=y \
+              CONFIG_TCP_CONG_CUBIC=y \
+              CONFIG_DEFAULT_CUBIC=y \
               CONFIG_SCHED_POC_SELECTOR=y \
               CONFIG_CPU_FREQ_GOV_REFLEX=y \
               CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y \
@@ -318,10 +318,14 @@ jobs:
           done
           make O=out olddefconfig CC="$CLANG"
 
-          # BBR3 is a choice entry: selecting DEFAULT_BBR3 is what makes it
-          # the active algorithm. ADIOS is the boot-default I/O scheduler
-          # (CONFIG_DEFAULT_ADIOS=y). Governor: schedutil is boot default;
-          # REFLEX stays available but is NOT the default (stock behavior).
+          # CUBIC is the boot-default congestion control (defconfig). BBR3
+          # stays built-in and selectable runtime, but not the default:
+          # manual A/B on wayne showed both algorithms capped at the same
+          # ~4.5Mbps 5GHz RX rate, so defaulting to BBR3 hides no win and
+          # contradicts the defconfig choice. ADIOS is the boot-default
+          # I/O scheduler (CONFIG_DEFAULT_ADIOS=y). Governor: schedutil is
+          # boot default; REFLEX stays available but is NOT the default
+          # (stock behavior).
           make O=out -j"$(nproc)" CC="$CLANG" 2>&1 | tee build.log
 
       # ---------------------------------------------------------------
@@ -412,8 +416,9 @@ jobs:
           check_symbol CONFIG_NOMOUNT y       || fail=1
           check_symbol CONFIG_IOSCHED_ADIOS y || fail=1
           check_symbol CONFIG_LRU_GEN y       || fail=1
+          check_symbol CONFIG_TCP_CONG_CUBIC y || fail=1
+          check_symbol CONFIG_DEFAULT_CUBIC y  || fail=1
           check_symbol CONFIG_TCP_CONG_BBR3 y || fail=1
-          check_symbol CONFIG_DEFAULT_BBR3 y  || fail=1
           check_symbol CONFIG_SCHED_POC_SELECTOR y || fail=1
           check_symbol CONFIG_CPU_FREQ_GOV_REFLEX y || fail=1
           check_symbol CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL y || fail=1
